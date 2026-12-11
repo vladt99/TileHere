@@ -23,7 +23,7 @@ cd TileHere
 
 On first run, allow TileHere in **System Settings → Privacy & Security → Accessibility** (it needs this to move other apps' windows). Turn on **Launch at Login** from the menu.
 
-> The app is ad-hoc signed, so after rebuilding you may need to remove and re-add it in the Accessibility list.
+> By default the app is ad-hoc signed, so after rebuilding you may need to remove and re-add it in the Accessibility list. To avoid that, sign with a stable certificate: create `.signing.env` with `SIGN_IDENTITY="<your cert name>"` (see `build.sh`).
 
 ## Branding
 
