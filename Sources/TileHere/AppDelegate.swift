@@ -1,10 +1,14 @@
 import AppKit
+import Carbon
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var layoutItem: NSMenuItem!
     private var loginItem: NSMenuItem!
+    private var shortcutItem: NSMenuItem!
+    private var hotKey: HotKey?
+    private static let shortcutKey = "shortcutEnabled"
     /// The screen whose menu bar was clicked to open the menu.
     private var target: Tiler.Target?
     /// All window work runs here, in order, so the menu bar never freezes on a slow app.
@@ -25,6 +29,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        // Off by default: as a global shortcut, ⌘T replaces "New Tab" in every app.
+        shortcutItem = NSMenuItem(title: "Shortcut \u{2318}T", action: #selector(toggleShortcut), keyEquivalent: "")
+        shortcutItem.target = self
+        shortcutItem.toolTip = "Tile the screen under the mouse with \u{2318}T. While on, \u{2318}T no longer opens new tabs in other apps."
+        menu.addItem(shortcutItem)
+
         loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         loginItem.target = self
         menu.addItem(loginItem)
@@ -33,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: "Quit TileHere", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         statusItem.menu = menu
+        applyShortcut()
 
         // Ask for Accessibility permission up front (needed to move other apps' windows).
         _ = Tiler.isTrusted(prompt: true)
@@ -59,6 +70,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Tiler.tile(target, windows: self.prefetched)
             self.prefetched = nil
         }
+    }
+
+    @objc private func toggleShortcut() {
+        let defaults = UserDefaults.standard
+        defaults.set(!defaults.bool(forKey: Self.shortcutKey), forKey: Self.shortcutKey)
+        applyShortcut()
+    }
+
+    private func applyShortcut() {
+        let enabled = UserDefaults.standard.bool(forKey: Self.shortcutKey)
+        shortcutItem.state = enabled ? .on : .off
+        // Show ⌘T next to Auto Layout only while the shortcut is active.
+        layoutItem.keyEquivalent = enabled ? "t" : ""
+        layoutItem.keyEquivalentModifierMask = .command
+        hotKey = enabled ? HotKey(keyCode: kVK_ANSI_T, modifiers: cmdKey) { [weak self] in self?.tileUnderMouse() } : nil
+    }
+
+    /// Shortcut path: no menu, so tile the screen the mouse is on.
+    private func tileUnderMouse() {
+        guard Tiler.isTrusted(prompt: true), let screen = Tiler.screenUnderMouse() else { return }
+        let target = Tiler.Target(screen)
+        queue.async { Tiler.tile(target) }
     }
 
     @objc private func toggleLaunchAtLogin() {

@@ -11,6 +11,10 @@ A tiny macOS menu bar app that tiles all windows on **the screen whose menu bar 
 
 Layout: 1 window = full screen, 2 = halves, 3 = thirds, 4 = 2×2, 5 = 3+2, 8 = 4+4, … (rotated on portrait screens). Minimized, hidden and full-screen windows are left alone.
 
+## Shortcut
+
+Turn on **Shortcut ⌘T** in the menu to tile the screen under the mouse with ⌘T, no clicking. It is off by default because, while on, ⌘T no longer opens new tabs in other apps.
+
 ## Install
 
 Requires macOS 13+ and the Xcode command line tools.
