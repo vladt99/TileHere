@@ -33,9 +33,21 @@ enum Tiler {
 
     // MARK: - Tiling
 
-    static func tile(screen: NSScreen) {
-        let area = toAX(screen.visibleFrame)   // excludes menu bar and Dock
-        let windows = windows(on: screen)
+    /// Screen geometry in AX coordinates, captured on the main thread so tiling can run off it.
+    struct Target {
+        let frame: CGRect   // whole screen: decides which windows belong to it
+        let area: CGRect    // visible frame: excludes menu bar and Dock
+
+        init(_ screen: NSScreen) {
+            frame = Tiler.toAX(screen.frame)
+            area = Tiler.toAX(screen.visibleFrame)
+        }
+    }
+
+    /// Tiles `windows` (or, if nil, the windows currently on the target screen). Safe off the main thread.
+    static func tile(_ target: Target, windows found: [Window]? = nil) {
+        let area = target.area
+        let windows = (found ?? windows(on: target))
             .sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
         guard !windows.isEmpty else { return }
 
@@ -89,8 +101,8 @@ enum Tiler {
     /// Standard windows of regular apps that are visible on `screen` in the current Space.
     /// The window server tells us cheaply which apps have windows there, so only those apps
     /// are asked over Accessibility (asking every app is slow: napping apps take ~1.5 s to answer).
-    static func windows(on screen: NSScreen) -> [Window] {
-        let screenRect = toAX(screen.frame)
+    static func windows(on target: Target) -> [Window] {
+        let screenRect = target.frame
         let me = ProcessInfo.processInfo.processIdentifier
         let candidates = onScreenWindowFrames()
             .mapValues { $0.filter { screenRect.contains(CGPoint(x: $0.midX, y: $0.midY)) } }

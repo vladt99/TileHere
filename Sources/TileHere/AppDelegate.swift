@@ -3,9 +3,14 @@ import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
+    private var layoutItem: NSMenuItem!
     private var loginItem: NSMenuItem!
     /// The screen whose menu bar was clicked to open the menu.
-    private var targetScreen: NSScreen?
+    private var target: Tiler.Target?
+    /// All window work runs here, in order, so the menu bar never freezes on a slow app.
+    private let queue = DispatchQueue(label: "TileHere.tiling", qos: .userInitiated)
+    /// Windows found while the menu was open (only touched on `queue`).
+    private var prefetched: [Tiler.Window]?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -14,9 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
 
-        let layout = NSMenuItem(title: "Auto Layout", action: #selector(autoLayout), keyEquivalent: "")
-        layout.target = self
-        menu.addItem(layout)
+        layoutItem = NSMenuItem(title: "Auto Layout", action: #selector(autoLayout), keyEquivalent: "")
+        layoutItem.target = self
+        menu.addItem(layoutItem)
 
         menu.addItem(.separator())
 
@@ -36,14 +41,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         // The mouse is on the menu bar that was just clicked: that's the screen to tile.
-        targetScreen = Tiler.screenUnderMouse()
+        guard let screen = Tiler.screenUnderMouse() else { return }
+        let target = Tiler.Target(screen)
+        self.target = target
+        layoutItem.title = NSScreen.screens.count > 1 ? "Auto Layout \u{201C}\(screen.localizedName)\u{201D}" : "Auto Layout"
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+
+        // Find the windows while the menu is open, so the click only has to move them.
+        guard AXIsProcessTrusted() else { return }
+        queue.async { self.prefetched = Tiler.windows(on: target) }
     }
 
     @objc private func autoLayout() {
         guard Tiler.isTrusted(prompt: true) else { return }
-        guard let screen = targetScreen ?? Tiler.screenUnderMouse() else { return }
-        Tiler.tile(screen: screen)
+        guard let target = target ?? Tiler.screenUnderMouse().map(Tiler.Target.init) else { return }
+        queue.async {
+            Tiler.tile(target, windows: self.prefetched)
+            self.prefetched = nil
+        }
     }
 
     @objc private func toggleLaunchAtLogin() {
