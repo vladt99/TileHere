@@ -6,6 +6,11 @@ enum Tiler {
 
     // MARK: - Permission
 
+    /// A hung app must not freeze tiling for the default 6 s.
+    static func limitAXTimeout() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+    }
+
     static func isTrusted(prompt: Bool) -> Bool {
         let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
@@ -29,17 +34,19 @@ enum Tiler {
     // MARK: - Tiling
 
     static func tile(screen: NSScreen) {
-        let screenRect = toAX(screen.frame)
         let area = toAX(screen.visibleFrame)   // excludes menu bar and Dock
-
-        let windows = visibleWindows()
-            .filter { screenRect.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        let windows = windows(on: screen)
             .sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
-
         guard !windows.isEmpty else { return }
 
-        for (window, cell) in zip(windows, cells(count: windows.count, in: area)) {
-            set(window.element, frame: cell)
+        let targets = zip(windows, cells(count: windows.count, in: area)).map { ($0.0, $0.1) }
+        // Apps resize their windows independently, so move each app's windows in parallel.
+        let byApp = Array(Dictionary(grouping: targets, by: { $0.0.pid }).values)
+        DispatchQueue.concurrentPerform(iterations: byApp.count) { i in
+            let group = byApp[i]
+            withoutEnhancedUI(pid: group[0].0.pid) {
+                for (window, cell) in group { set(window.element, frame: cell) }
+            }
         }
     }
 
@@ -74,35 +81,46 @@ enum Tiler {
     // MARK: - Windows
 
     struct Window {
+        let pid: pid_t
         let element: AXUIElement
         let frame: CGRect
     }
 
-    /// Standard, non-minimized windows of regular apps that are actually on screen
-    /// in the current Space (cross-checked with the window server).
-    static func visibleWindows() -> [Window] {
-        let onScreen = onScreenWindowFrames()
+    /// Standard windows of regular apps that are visible on `screen` in the current Space.
+    /// The window server tells us cheaply which apps have windows there, so only those apps
+    /// are asked over Accessibility (asking every app is slow: napping apps take ~1.5 s to answer).
+    static func windows(on screen: NSScreen) -> [Window] {
+        let screenRect = toAX(screen.frame)
         let me = ProcessInfo.processInfo.processIdentifier
-        var result: [Window] = []
-
-        for app in NSWorkspace.shared.runningApplications
-        where app.activationPolicy == .regular && !app.isHidden && app.processIdentifier != me {
-            let pid = app.processIdentifier
-            guard let frames = onScreen[pid] else { continue }
-            let axApp = AXUIElementCreateApplication(pid)
-            guard let axWindows = attribute(axApp, kAXWindowsAttribute) as? [AXUIElement] else { continue }
-
-            for w in axWindows {
-                guard (attribute(w, kAXSubroleAttribute) as? String) == kAXStandardWindowSubrole,
-                      (attribute(w, kAXMinimizedAttribute) as? Bool) != true,
-                      (attribute(w, "AXFullScreen") as? Bool) != true,
-                      let frame = frame(of: w),
-                      frames.contains(where: { approximatelyEqual($0, frame) })
-                else { continue }
-                result.append(Window(element: w, frame: frame))
+        let candidates = onScreenWindowFrames()
+            .mapValues { $0.filter { screenRect.contains(CGPoint(x: $0.midX, y: $0.midY)) } }
+            .filter { pid, frames in
+                guard !frames.isEmpty, pid != me,
+                      let app = NSRunningApplication(processIdentifier: pid) else { return false }
+                return app.activationPolicy == .regular && !app.isHidden
             }
+        let pids = Array(candidates.keys)
+
+        var perApp = [[Window]](repeating: [], count: pids.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: pids.count) { i in
+            let found = windows(pid: pids[i], matching: candidates[pids[i]]!)
+            lock.lock(); perApp[i] = found; lock.unlock()
         }
-        return result
+        return perApp.flatMap { $0 }
+    }
+
+    private static func windows(pid: pid_t, matching frames: [CGRect]) -> [Window] {
+        let axApp = AXUIElementCreateApplication(pid)
+        guard let axWindows = attribute(axApp, kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+        return axWindows.compactMap { w in
+            // Frame first: it filters out windows on other screens/Spaces before more queries.
+            guard let frame = frame(of: w),
+                  frames.contains(where: { approximatelyEqual($0, frame) }),
+                  (attribute(w, kAXSubroleAttribute) as? String) == kAXStandardWindowSubrole
+            else { return nil }
+            return Window(pid: pid, element: w, frame: frame)
+        }
     }
 
     private static func onScreenWindowFrames() -> [pid_t: [CGRect]] {
@@ -148,9 +166,22 @@ enum Tiler {
         var size = frame.size
         guard let posValue = AXValueCreate(.cgPoint, &pos),
               let sizeValue = AXValueCreate(.cgSize, &size) else { return }
-        // size -> position -> size: avoids the window being clamped by the screen edge mid-move.
         AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, sizeValue)
         AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, posValue)
-        AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, sizeValue)
+        // Only if the window got clamped by the screen edge while moving.
+        if let now = self.frame(of: w), now.size != frame.size {
+            AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, sizeValue)
+        }
+    }
+
+    /// Some apps (Chrome, Electron, ...) animate every AX move while "enhanced UI" is on,
+    /// which makes tiling crawl. Turn it off for the duration, like other window managers do.
+    private static func withoutEnhancedUI(pid: pid_t, _ body: () -> Void) {
+        let axApp = AXUIElementCreateApplication(pid)
+        let key = "AXEnhancedUserInterface" as CFString
+        let wasOn = (attribute(axApp, key as String) as? Bool) == true
+        if wasOn { AXUIElementSetAttributeValue(axApp, key, kCFBooleanFalse) }
+        body()
+        if wasOn { AXUIElementSetAttributeValue(axApp, key, kCFBooleanTrue) }
     }
 }

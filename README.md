@@ -1,4 +1,8 @@
-# TileHere
+<p align="center"><img src="branding/icon.png" width="128" alt="TileHere icon"></p>
+
+<h1 align="center">TileHere</h1>
+
+<p align="center"><b>Click the menu bar. Tile that screen.</b></p>
 
 A tiny macOS menu bar app that tiles all windows on **the screen whose menu bar you clicked**.
 
@@ -20,6 +24,10 @@ cd TileHere
 On first run, allow TileHere in **System Settings → Privacy & Security → Accessibility** (it needs this to move other apps' windows). Turn on **Launch at Login** from the menu.
 
 > The app is ad-hoc signed, so after rebuilding you may need to remove and re-add it in the Accessibility list.
+
+## Branding
+
+The icon is drawn in code: edit `branding/make-icon.swift` and run `./branding/make-icons.sh` to regenerate `Resources/AppIcon.icns` and `branding/icon.png`. The menu bar glyph lives in `Sources/TileHere/MenuBarIcon.swift`.
 
 ## License
 

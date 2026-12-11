@@ -9,8 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.split.2x2",
-                                           accessibilityDescription: "TileHere")
+        statusItem.button?.image = MenuBarIcon.make()
 
         let menu = NSMenu()
         menu.delegate = self
@@ -32,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Ask for Accessibility permission up front (needed to move other apps' windows).
         _ = Tiler.isTrusted(prompt: true)
+        Tiler.limitAXTimeout()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
