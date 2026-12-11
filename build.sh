@@ -14,7 +14,7 @@ codesign --force --sign - "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "install" ]]; then
-    pkill -x TileHere || true
+    pkill -x TileHere && while pgrep -x TileHere >/dev/null; do sleep 0.1; done || true
     rm -rf /Applications/TileHere.app
     cp -R "$APP" /Applications/
     open /Applications/TileHere.app
